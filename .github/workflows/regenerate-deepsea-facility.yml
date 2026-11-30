@@ -1,0 +1,36 @@
+name: Regenerate Domed Deep-Sea Facility GLB
+on:
+  push:
+    paths:
+      - 'underwater_facility/builder_source.b64'
+      - '.github/workflows/regenerate-deepsea-facility.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned builder dependencies
+        run: python -m pip install numpy==2.4.1 trimesh==5.2.0
+      - name: Reconstruct and export model
+        run: |
+          python - <<'PY'
+          import base64, zlib
+          from pathlib import Path
+          encoded = Path('underwater_facility/builder_source.b64').read_text().strip()
+          source = zlib.decompress(base64.b64decode(encoded))
+          Path('underwater_facility/build_domed_facility.py').write_bytes(source)
+          PY
+          python underwater_facility/build_domed_facility.py
+      - name: Commit regenerated GLB
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add underwater_facility/DomedDeepSeaFacility.glb underwater_facility/build_domed_facility.py
+          git diff --cached --quiet || git commit -m 'Regenerate upright deep-sea facility GLB'
+          git push
