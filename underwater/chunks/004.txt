@@ -1,0 +1,101 @@
+  statusText.Text=string.format("FACILITY STATUS\nDAY %02d / 99\nPOWER: %s   O2: %d%%\nLEAKS: %d   FUEL: %d\nSCRAP: %d   PARTS: %d\nSUB: %s",
+    state.day,state.power and "ONLINE" or "OFFLINE",math.floor(state.oxygen),state.leaks,state.fuel,state.scrap,state.parts,state.launched and "LAUNCHED" or (state.subRepairs.."/3 REPAIRS"))
+end
+refresh()
+local reactorPrompt=prompt(reactor,"Start / stop reactor","Reactor",function(p)
+  if state.power then state.power=false; state.powerElapsed=0
+  elseif state.fuel>0 then state.power=true; state.powerElapsed=0
+  else return end
+  refresh()
+end,1.5)
+local repairBench=part("Fabrication terminal",Vector3.new(7,4,2),Vector3.new(-50,2,-18),C.panel,Enum.Material.Metal)
+prompt(repairBench,"Craft repair kit (2 scrap)","Workshop terminal",function(p)
+  local i=inv(p)
+  if i.scrap>=2 then i.scrap-=2; i.parts+=1; state.scrap=math.max(0,state.scrap-2); state.parts+=1; refresh() end
+end,1.2)
+local leakLocations={Vector3.new(-23,1.5,10),Vector3.new(23,1.5,-10)}
+local leakPrompts={}
+for idx,pos in ipairs(leakLocations) do
+  local valve=part("Leak repair valve "..idx,Vector3.new(2.2,3.5,2.2),pos,C.red,Enum.Material.Metal,Enum.PartType.Cylinder)
+  local indicator=part("Leak warning lamp",Vector3.new(1,1,1),pos+Vector3.new(0,2.4,0),C.red,Enum.Material.Neon,Enum.PartType.Ball,nil,false)
+  local sealed=false
+  local thisPrompt
+  thisPrompt=prompt(valve,"Seal leak (1 part)","Hull leak",function(p)
+    local i=inv(p)
+    if not sealed and i.parts>0 then
+      sealed=true; thisPrompt.Enabled=false; i.parts-=1; state.parts=math.max(0,state.parts-1)
+      state.leaks=math.max(0,state.leaks-1); indicator.Color=C.green; refresh()
+    end
+  end,1.5)
+  leakPrompts[idx]=thisPrompt
+end
+local subStation=part("Sub repair panel",Vector3.new(5,4,1.5),Vector3.new(0,3,38),C.panel,Enum.Material.Metal)
+prompt(subStation,"Repair sub (1 part)","Submersible",function(p)
+  local i=inv(p)
+  if state.subRepairs<3 and i.parts>0 then i.parts-=1; state.parts=math.max(0,state.parts-1); state.subRepairs+=1; refresh() end
+end,1.5)
+prompt(subStation,"Load sub fuel","Submersible",function()
+  local reserveForReactor=state.power and 1 or 0
+  if state.fuel>reserveForReactor and state.subFuel<1 then state.fuel-=1; state.subFuel+=1; refresh() end
+end,1)
+prompt(bayHatch,"Open bay hatch","Exterior hatch",function()
+  if not state.hatchOpen and state.subRepairs>=3 and state.subFuel>=1 and state.power and state.oxygen>=25 then
+    state.hatchOpen=true
+    bayHatch.CanCollide=false
+    TweenService:Create(bayHatch,TweenInfo.new(1.8,Enum.EasingStyle.Sine,Enum.EasingDirection.Out),{CFrame=bayHatch.CFrame+Vector3.new(0,16,0)}):Play()
+    refresh()
+  end
+end,1.5)
+prompt(subStation,"Launch submersible","Submersible",function()
+  if not state.launched and not state.subMoving and state.hatchOpen and state.subRepairs>=3 and state.subFuel>=1 and state.power and state.oxygen>=25 then
+    state.launched=true; state.subMoving=true; sub.Color=C.green; subLight.Enabled=true
+    local startPivot=subModel:GetPivot()
+    local endPivot=startPivot+Vector3.new(0,0,70)
+    task.spawn(function()
+      for step=1,40 do subModel:PivotTo(startPivot:Lerp(endPivot,step/40)); task.wait(0.05) end
+      state.subMoving=false; refresh()
+    end)
+    refresh()
+  end
+end,2)
+prompt(subStation,"Recall submersible","Submersible",function()
+  if state.launched and not state.subMoving then
+    state.subMoving=true
+    local startPivot=subModel:GetPivot()
+    task.spawn(function()
+      for step=1,40 do subModel:PivotTo(startPivot:Lerp(subHomePivot,step/40)); task.wait(0.05) end
+      state.launched=false; state.subMoving=false; sub.Color=C.trim; subLight.Enabled=false; refresh()
+    end)
+  end
+end,2)
+-- Day and life-support loop: one game day is two real minutes.
+task.spawn(function()
+  local elapsed=0
+  while root.Parent do
+    task.wait(5); elapsed+=5
+    if state.power then
+      state.oxygen=math.min(100,state.oxygen+(state.leaks==0 and 4 or 2))
+      state.powerElapsed+=5
+      if state.powerElapsed>=60 then
+        state.powerElapsed-=60
+        if state.fuel>0 then state.fuel-=1 end
+      end
+      if state.fuel<=0 then state.power=false; state.powerElapsed=0 end
+    else
+      state.oxygen=math.max(0,state.oxygen-(state.leaks>0 and 2 or 1))
+    end
+    if elapsed>=120 then elapsed=0; state.day=math.min(99,state.day+1) end
+    if state.oxygen<=0 then
+      for _,p in ipairs(Players:GetPlayers()) do
+        local ch=p.Character; local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+        if hum then hum:TakeDamage(4) end
+      end
+    end
+    refresh()
+  end
+end)
+-- Each supply node uses one bounded delayed respawn after a successful pickup.
+-- Small player-facing instruction panel near spawn.
+local guide=part("Mission briefing",Vector3.new(12,5,0.7),Vector3.new(0,4,24),C.panel,Enum.Material.Metal)
+local guideText=label(guide,"SURVIVE 99 DAYS\nScavenge supplies in the workshop and quarters. Craft parts, seal both control-room leaks, then power the reactor. Repair the sub 3 times, load fuel, and launch while power and oxygen hold. Use Recall at the sub panel to return it.",Vector3.new(1,1,1),C.cream)
+print("Underwater facility generated. Use prompts to scavenge, craft, seal leaks, power systems, and launch or recall the sub.")
