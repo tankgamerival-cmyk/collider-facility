@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: '3.14'
       - name: Install pinned builder dependencies
-        run: python -m pip install numpy==2.4.1 trimesh==5.2.0
+        run: python -m pip install numpy==2.4.1 trimesh==5.2.0 scipy==1.17.0 pillow==12.1.0
       - name: Reconstruct and export model
         run: |
           python - <<'PY'
