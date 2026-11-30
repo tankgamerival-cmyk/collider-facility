@@ -1,0 +1,46 @@
+name: Build textured domed facility
+on:
+  push:
+    paths:
+      - 'underwater_textured/apply_source.b64'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install numpy==2.4.1 trimesh==5.2.0 scipy==1.17.0 pillow==12.1.0
+      - name: Reconstruct scripts
+        run: |
+          python - <<'PY'
+          import base64,zlib
+          from pathlib import Path
+          p=Path('underwater_textured')
+          for name in ('builder','apply'):
+              (p/('build_domed_facility.py' if name=='builder' else 'apply_textures.py')).write_bytes(zlib.decompress(base64.b64decode((p/(name+'_source.b64')).read_text())))
+          PY
+      - name: Generate corrected textured model
+        run: |
+          SKIP_RENDER=1 python underwater_textured/build_domed_facility.py
+          python underwater_textured/apply_textures.py
+      - name: Verify and publish
+        run: |
+          python - <<'PY'
+          import json,struct,pathlib
+          b=pathlib.Path('underwater_textured/DomedDeepSeaFacility_Textured.glb').read_bytes()
+          assert b[:4]==b'glTF'
+          n=struct.unpack_from('<I',b,12)[0]; j=json.loads(b[20:20+n])
+          assert len(j.get('images',[]))>=1 and all('bufferView' in x for x in j['images'])
+          assert all('TEXCOORD_0' in p['attributes'] for m in j['meshes'] for p in m['primitives'])
+          assert sum('mesh' in n for n in j['nodes']) >= 2505
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add underwater_textured/DomedDeepSeaFacility_Textured.glb
+          git diff --cached --quiet || git commit -m 'Publish corrected textured domed facility'
+          git push
