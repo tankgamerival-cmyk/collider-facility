@@ -1,0 +1,32 @@
+COLLIDER FACILITY — TEXTURED ARTICULATED BUILD
+
+Files
+- Facility_Textured.fbx — FBX model export (Y-up, V4 world coordinates, named hierarchy, UVs, bitmap texture embedded where supported).
+- Facility_TextureAtlas.png — 512×512 shared bitmap atlas. The FBX export also embeds this image; keep the separate PNG available for import fallback.
+- Facility_Textured.blend — editable Blender source with the bitmap packed, PBR image-texture nodes, UV-mapped meshes, and named logical groups.
+- Facility_Textured_Preview.png — whole facility preview; Ring_Closeup and Grinder_Closeup are separate detail views. The previews use Blender Workbench lighting/material swatches; the Blender and FBX material nodes use the actual bitmap atlas.
+- build_facility_textured.py — reproducible source builder (requires Blender 4.2+).
+
+Mechanical hierarchy (preserve as Models in Roblox)
+ColliderFacility
+├─ FixedGeometry (all non-moving hall, magnet yokes, grinder shell/hopper, motors, piping and platform)
+├─ RingRotor (visual inner carrier only; do not include fixed vessel/yokes)
+├─ GrinderLid (hinged top panel and lid reinforcement; separate from static hinge barrels)
+└─ GrinderRotor
+   ├─ GrinderRotorA
+   └─ GrinderRotorB
+
+The FBX contains 39 UV-mapped mesh objects and the 7 named group empties; fixed/moving parts are consolidated by material within their group. Large meshes are chunked so each is below 17,400 triangles. Keep chunks inside the same logical Roblox Model. The rotary cutter discs on each grinder shaft are built along local Z.
+
+Controller setup (Studio integration still required)
+- Put the imported assembly under Workspace as a Model named ColliderFacility. Preserve the named hierarchy above. If FBX import yields loose parts/empties rather than Roblox Models, create the Models and move their corresponding mesh parts beneath them.
+- On RingRotor set MotionAxis = "Y" and PivotPosition = Vector3.new(18, 17, 4).
+- On GrinderRotorA set MotionAxis = "Z" and PivotPosition = Vector3.new(-136.1, 10.2, -14).
+- On GrinderRotorB set MotionAxis = "Z" and PivotPosition = Vector3.new(-127.9, 10.7, -14).
+- On GrinderLid set MotionAxis = "X" and PivotPosition = Vector3.new(-132, 39.9, -40). The saved pose is closed; lid opens around its X-axis hinge.
+- PivotPosition is a Roblox Vector3 attribute on each Model, not a BasePart. The controller uses it before falling back to imported model pivots. Do not include the stationary hinge barrels or surrounding chamber in the lid Model.
+- Keep all axes and absolute pivot positions aligned to this V4 world-coordinate layout. If the whole assembly is moved/scaled in Studio, transform the pivot coordinates accordingly.
+- Ensure mesh parts are anchored. FacilityMeshController handles anchored/non-colliding animated parts itself. Do not place RingRotor over the fixed yokes.
+
+Limits / verification
+- Blender source audit confirmed UV maps on every mesh and one packed 512×512 atlas referenced by the PBR materials. FBX export completed and re-imports as mesh/group objects with UVs. Roblox Studio/runtime animation and its exact texture-import behavior were not tested here; verify the group mapping, texture assignment and pivot direction in Studio before deployment.

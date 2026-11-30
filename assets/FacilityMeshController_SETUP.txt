@@ -1,0 +1,137 @@
+COLLIDERFACILITY IMPORTED-MESH CONTROLLER
+==========================================
+
+Files
+-----
+- FacilityMeshController.server.lua — copy into ServerScriptService as a Script.
+- No LocalScript is required: server-owned PivotTo motion replicates to every client.
+
+Required Workspace structure
+----------------------------
+Workspace
+└── ColliderFacility (Model)
+    ├── fixed imported geometry / static collision proxies
+    ├── RingRotor (Model; only the moving ring mesh parts)
+    ├── GrinderRotor (Model; the moving grinder mesh parts)
+    ├── GrinderLid (Model; lid mesh in its fully CLOSED starting pose)
+    ├── LeftMotorRotor (Model; optional)
+    └── RightMotorRotor (Model; optional)
+
+Those named models can be direct children or nested anywhere under ColliderFacility.
+Use one unique Model for each name. Keep static facility meshes outside the moving
+models. The controller never edits ColliderPower.server.lua or the blood-bag system.
+
+Pivot / axis setup (important for imported meshes)
+--------------------------------------------------
+Best accuracy: add a small BasePart inside each moving Model, set Transparency=1,
+CanCollide/CanTouch/CanQuery=false, and place/orient it at the real rotation center.
+Name it as follows (or set the parent Model's PivotPartName attribute to your own
+part's exact name):
+- RingRotor: RingPivot
+- GrinderRotor: GrinderPivot
+- LeftMotorRotor: LeftMotorPivot
+- RightMotorRotor: RightMotorPivot
+- GrinderLid: LidHingePivot (on the hinge line, not at the lid center)
+
+The pivot part's LOCAL X/Y/Z axis is the rotation axis. Set MotionAxis (string
+attribute on the moving Model) to X, Y or Z where the relevant pivot's local axis
+points along the shaft/hinge. Set MotionSign (number) to 1 or -1 to reverse spin.
+If no named pivot is present, the script warns and falls back to the imported
+Model pivot; that fallback may orbit an off-center rotor. Alternative attributes:
+PivotCFrame (world CFrame) or PivotPosition (world Vector3) on the moving Model.
+A correctly placed pivot part is preferred because it is easier to inspect.
+
+The supplied V4 Blender source uses Y-up fabrication coordinates: accelerator
+center (18, 17, 4); grinder is centered near (-132, -14) in X/Z; its two cutter
+shafts are near X=-136.1 and X=-127.9, Y about 10.2/10.7, and run along Z.
+Thus RingRotor normally uses MotionAxis="Y". For a faithful V4 twin-shaft grinder,
+put the two shaft meshes in nested Models GrinderRotorA and GrinderRotorB inside
+GrinderRotor, give each its own pivot at its shaft center, set each MotionAxis="Z",
+and set the second MotionSign=-1 if the pair should counter-rotate. The controller
+supports that nested arrangement and binds either shaft independently if only one
+of A/B exists. Set motor MotionAxis to match the imported shaft orientation (V4
+cylinder/gear axes are Z; older generated ColliderPower rotors used X for the
+motors). Imported transform/scale can differ, so place pivots by the visible
+assembled Studio geometry rather than copying these sample coordinates blindly.
+The textured Blender/FBX build includes a separate GrinderLid group; preserve it as a Model in Studio so the lid prompt can appear. A different variant without a lid remains safety-locked unless AllowGrinderWithoutLid=true is set on ColliderFacility.
+
+Safety / collision
+------------------
+Animated BaseParts are anchored by the server and have CanTouch/CanQuery disabled.
+By default their CanCollide is disabled to prevent a high-speed mesh from trapping
+players. Keep walkable/structural collision in separate static proxy parts. If a
+specific animated group genuinely needs collision, set EnableAnimatedCollisions=true
+on that Model and test it carefully; this is opt-in, not recommended for rotors.
+Make sure every moving mesh is assigned to only one moving group. Build loose
+collision proxies separately; the visual meshes should not carry player movement
+or bag-holding gameplay logic.
+
+Prompts and optional positions
+------------------------------
+The script creates server ProximityPrompts for Start/Stop collider and grinder,
+and Open/Close grinder lid (if GrinderLid exists). It creates transparent anchored
+prompt holders automatically. By default collider controls appear at the imported
+ColliderFacility Model pivot, grinder control 4 studs to its right, and lid control
+near the hinge. If those spots are awkward, add Vector3 attributes to ColliderFacility:
+- ControlStationPosition
+- GrinderControlPosition
+- LidControlPosition
+These are WORLD positions in Roblox Studio. Prompt use is distance-checked again
+on the server. Opening is denied while grinding; grinding cannot start with an open
+or moving lid. Without GrinderLid, grinder start is safety-locked unless you
+explicitly set AllowGrinderWithoutLid=true on ColliderFacility.
+
+Motion limits/configuration attributes
+--------------------------------------
+- RingRotorVisualRPM: default 2.5
+- GrinderRotorVisualRPM: default 16 (also used by GrinderRotorA/B unless overridden)
+- GrinderRotorAVisualRPM / GrinderRotorBVisualRPM: optional individual overrides
+- LeftMotorRotorVisualRPM / RightMotorRotorVisualRPM: default 45
+- DisplayRPM: optional RPM shown in ColliderFacility's replicated RPM attribute (default 45)
+- On an individual rotor Model, VisualRPM overrides its root-level setting.
+- GrinderLid.OpenAngleDegrees: default -96, clamped to +/-120
+- GrinderLid.LidTweenSeconds: default 1.4, clamped to 0.25-5 seconds
+
+Keep animated mesh speeds restrained; VisualRPM is clamped to 120 RPM to avoid
+high-speed PivotTo/network cost. The replicated RPM here is a visual display value,
+not the legacy gameplay cap. The older ColliderPower.server.lua sets MaxRPM=99999;
+that 99,999 cap is not implemented or consumed by this mesh-only controller. State
+attributes Running, Grinding, LidOpen, LidMoving, and RPM are replicated on
+ColliderFacility. This script only controls visual states; it does NOT add reactor
+power, process blood bags, create pickups/tools, or implement gameplay/effects.
+
+Avoiding legacy duplication / preserving blood bags
+---------------------------------------------------
+The old ColliderPower.server.lua is a combined builder + gameplay script. It builds
+its own Workspace.ColliderSurvival facility and that same script owns reactor power,
+prompts, bag pickups/drops, and grinding. The imported controller waits for a
+separate Workspace.ColliderFacility model. Running both unchanged therefore creates
+two facilities and two independent sets of controls; their state attributes and
+rotors do not integrate.
+
+For an imported-facility-only visual test, disable the old ColliderPower.server.lua
+builder. This also disables its blood-bag, power, and grinding gameplay. There is
+no safe one-click way to keep those systems while removing only the old geometry:
+the legacy gameplay is coupled to that builder and hard-coded ColliderSurvival
+parts/prompts (including its GrinderBase). To preserve blood bags, refactor/migrate
+the legacy gameplay into a single server controller targeting ColliderFacility,
+map its pickup/drop/grind logic to the imported hopper and prompts, and ensure only
+one script owns Running/Grinding/LidOpen/RPM. Do not run both unchanged or rename
+the imported root to ColliderSurvival. The paired ColliderEffects.client.lua also
+targets ColliderSurvival and will not animate ColliderFacility; this imported-mesh
+controller needs no client animation script.
+
+Test checklist in Studio
+------------------------
+1. Ensure Workspace has one ColliderFacility Model and the named moving groups.
+2. Confirm every pivot part sits on its real shaft center/hinge axis and each axis
+   attribute matches the pivot's LOCAL orientation.
+3. Start Play mode; inspect Output for missing/duplicate model or pivot warnings.
+4. Use the prompts: collider/motors should ramp gently; grinder should only turn
+   with lid closed; lid should tween both ways and refuse to open while grinding.
+5. Test with two clients and check that motion is visible to both. Test collision,
+   prompt reachability, and performance on the target device before shipping.
+
+A successful Luau parse/static check does not replace this Studio test; imported
+mesh pivot orientation, scaling, and actual ProximityPrompt reachability need to be
+confirmed in the Roblox place.
