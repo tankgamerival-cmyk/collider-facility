@@ -1,0 +1,112 @@
+name: Publish Deep Sea Facility GLB
+on:
+  push:
+    paths:
+      - underwater/glb-publish-manifest.json
+permissions:
+  contents: write
+jobs:
+  assemble-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and validate exact GLB bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, gzip, hashlib, io, json, pathlib, re, struct
+          m = json.loads(pathlib.Path("underwater/glb-publish-manifest.json").read_text())
+          assert m.get("format") == "gzip+base64-chunks-v1", "unknown manifest format"
+          assert m.get("output_path") == "underwater/DeepSeaFacility.glb"
+          n, width, total = m["chunk_count"], m["chunk_size"], m["base64_chars"]
+          assert isinstance(n, int) and 1 <= n <= 2000
+          assert width == 5000 and isinstance(total, int) and total > 0
+          expected_size = m["source_bytes"]
+          assert isinstance(expected_size, int) and 20 <= expected_size <= 90 * 1024 * 1024
+          assert re.fullmatch(r"[0-9a-f]{64}", m["source_sha256"])
+          assert re.fullmatch(r"[0-9a-f]{64}", m["gzip_sha256"])
+          prefix = m["chunk_prefix"]
+          assert re.fullmatch(r"underwater/glb_chunks/[0-9a-f]{16}", prefix)
+          parts = []
+          for i in range(1, n + 1):
+              p = pathlib.Path(f"{prefix}/part-{i:04d}.txt")
+              s = p.read_text(encoding="ascii")
+              expected = width if i < n else total - width * (n - 1)
+              assert len(s) == expected and 0 < expected <= width, f"bad chunk {i}"
+              parts.append(s)
+          encoded = "".join(parts)
+          assert len(encoded) == total
+          packed = base64.b64decode(encoded, validate=True)
+          assert len(packed) == m["gzip_bytes"]
+          assert hashlib.sha256(packed).hexdigest() == m["gzip_sha256"]
+          raw_buffer = bytearray()
+          with gzip.GzipFile(fileobj=io.BytesIO(packed), mode="rb") as stream:
+              while len(raw_buffer) <= expected_size:
+                  block = stream.read(min(1024 * 1024, expected_size + 1 - len(raw_buffer)))
+                  if not block:
+                      break
+                  raw_buffer.extend(block)
+          assert len(raw_buffer) == expected_size, "decompressed size mismatch or limit exceeded"
+          raw = bytes(raw_buffer)
+          assert hashlib.sha256(raw).hexdigest() == m["source_sha256"]
+
+          def assert_glb(data):
+              assert len(data) >= 20, "GLB too short"
+              magic, version, declared = struct.unpack_from("<4sII", data, 0)
+              assert magic == b"glTF" and version == 2 and declared == len(data), "invalid GLB header"
+              pos, first, chunks = 12, True, 0
+              while pos < len(data):
+                  assert pos + 8 <= len(data), "truncated GLB chunk header"
+                  size, kind = struct.unpack_from("<II", data, pos)
+                  pos += 8
+                  assert size % 4 == 0 and pos + size <= len(data), "invalid GLB chunk size"
+                  chunk = data[pos:pos + size]
+                  if first:
+                      assert kind == 0x4E4F534A, "first GLB chunk must be JSON"
+                      doc = json.loads(chunk.decode("utf-8").rstrip())
+                      assert isinstance(doc, dict), "GLB JSON root must be an object"
+                      first = False
+                  pos += size
+                  chunks += 1
+              assert pos == len(data) and chunks >= 1, "incomplete GLB chunks"
+          assert_glb(raw)
+          out = pathlib.Path("underwater/DeepSeaFacility.glb")
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_bytes(raw)
+          PY
+      - name: Commit assembled GLB
+        id: commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- underwater/DeepSeaFacility.glb
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish Deep Sea Facility GLB"
+            git push origin HEAD:main
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Export expected SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(python3 -c 'import json; print(json.load(open("underwater/glb-publish-manifest.json"))["source_sha256"])')"
+          echo "EXPECTED_SHA=$expected" >> "$GITHUB_ENV"
+      - name: Verify public raw download SHA-256
+        env:
+          EXPECTED_SHA: ${{ env.EXPECTED_SHA }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${COMMIT_SHA}/underwater/DeepSeaFacility.glb"
+          for attempt in {1..15}; do
+            if curl --fail --location --silent --show-error "$url" -o /tmp/DeepSeaFacility.glb; then break; fi
+            if [ "$attempt" -eq 15 ]; then exit 1; fi
+            sleep 2
+          done
+          actual="$(sha256sum /tmp/DeepSeaFacility.glb | cut -d' ' -f1)"
+          test "$actual" = "$EXPECTED_SHA"
+          echo "Verified public raw download SHA-256: $actual"
