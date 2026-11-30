@@ -1,0 +1,77 @@
+  local wallPos=Vector3.new(cx,11,cz)
+  local paneSize=axis=="z" and Vector3.new(14,8,0.35) or Vector3.new(0.35,8,14)
+  -- Keep the viewing pane collidable so the hull window cannot become an exit hole.
+  part("Panoramic glass",paneSize,wallPos,C.glass,Enum.Material.Glass).Transparency=0.22
+  if axis=="z" then
+    for _,dx in ipairs({-7.25,7.25}) do part("Window frame",Vector3.new(0.5,8.8,1.6),wallPos+Vector3.new(dx,0,0),C.trim,Enum.Material.Metal) end
+    for _,dy in ipairs({-4.25,4.25}) do part("Window frame",Vector3.new(14.8,0.5,1.6),wallPos+Vector3.new(0,dy,0),C.trim,Enum.Material.Metal) end
+  else
+    for _,dz in ipairs({-7.25,7.25}) do part("Window frame",Vector3.new(1.6,8.8,0.5),wallPos+Vector3.new(0,0,dz),C.trim,Enum.Material.Metal) end
+    for _,dy in ipairs({-4.25,4.25}) do part("Window frame",Vector3.new(1.6,0.5,14.8),wallPos+Vector3.new(0,dy,0),C.trim,Enum.Material.Metal) end
+  end
+  local backdropPos=wallPos+Vector3.new(outward.X*4,0,outward.Z*4)
+  local backSize=axis=="z" and Vector3.new(22,16,0.4) or Vector3.new(0.4,16,22)
+  part("Deep sea view backdrop",backSize,backdropPos,Color3.fromRGB(7,35,57),Enum.Material.SmoothPlastic,nil,nil,false)
+  for _,offset in ipairs({-6,6}) do
+    local rockPos=backdropPos+(axis=="z" and Vector3.new(offset,-5,0.35) or Vector3.new(0.35,-5,offset))
+    part("Distant reef silhouette",Vector3.new(3,2.5,2.5),rockPos,Color3.fromRGB(20,74,83),Enum.Material.Slate,Enum.PartType.Ball,nil,false)
+  end
+end
+-- Connected-side walls are omitted toward the hub; all other hull sides have a real view window.
+local function outerRoom(cx,cz,halfX,halfZ,openSide)
+  for _, side in ipairs({"N","S","W","E"}) do
+    if side ~= openSide then
+      local axis=(side=="N" or side=="S") and "z" or "x"
+      local sign=(side=="N" or side=="W") and -1 or 1
+      local wallX=cx+(axis=="x" and sign*halfX or 0)
+      local wallZ=cz+(axis=="z" and sign*halfZ or 0)
+      local along=axis=="z" and halfX*2 or halfZ*2
+      local alongX=(axis=="z")
+      local isBayHatch=(cx==0 and cz==50 and side=="S")
+      local openingWidth=isBayHatch and 16 or 14
+      if isBayHatch then
+        local sideWidth=(along-openingWidth)/2
+        local dims=alongX and Vector3.new(sideWidth,WALL_H,WALL_T) or Vector3.new(WALL_T,WALL_H,sideWidth)
+        local shift=alongX and Vector3.new((openingWidth+sideWidth)/2,0,0) or Vector3.new(0,0,(openingWidth+sideWidth)/2)
+        wallSeg("Bay hatch pier",wallX-shift.X,wallZ-shift.Z,dims.X,dims.Z,WALL_H/2,WALL_H)
+        wallSeg("Bay hatch pier",wallX+shift.X,wallZ+shift.Z,dims.X,dims.Z,WALL_H/2,WALL_H)
+        local header=alongX and Vector3.new(openingWidth,WALL_T,WALL_T) or Vector3.new(WALL_T,WALL_T,openingWidth)
+        wallSeg("Bay hatch header",wallX,wallZ,header.X,header.Z,16,WALL_H-12)
+      else
+        local sill=alongX and Vector3.new(along, WALL_T, WALL_T) or Vector3.new(WALL_T,WALL_T,along)
+        local header=alongX and Vector3.new(along,WALL_T,WALL_T) or Vector3.new(WALL_T,WALL_T,along)
+        wallSeg("Pressure hull sill",wallX,wallZ,sill.X,sill.Z,3.5,7)
+        wallSeg("Pressure hull header",wallX,wallZ,header.X,header.Z,17.5,5)
+        local pierWidth=(along-14)/2
+        local pier=alongX and Vector3.new(pierWidth,8,WALL_T) or Vector3.new(WALL_T,8,pierWidth)
+        local endOffset=(along+14)/4
+        wallSeg("Pressure hull pier",wallX+(alongX and -endOffset or 0),wallZ+(alongX and 0 or -endOffset),pier.X,pier.Z,11,8)
+        wallSeg("Pressure hull pier",wallX+(alongX and endOffset or 0),wallZ+(alongX and 0 or endOffset),pier.X,pier.Z,11,8)
+        local outward=axis=="z" and Vector3.new(0,0,sign) or Vector3.new(sign,0,0)
+        observationWindow(axis,wallX,wallZ,outward)
+      end
+    end
+  end
+end
+outerRoom(0,-50,24,24,"S"); outerRoom(-50,0,24,24,"E")
+outerRoom(50,0,24,24,"W"); outerRoom(0,50,24,24,"N")
+-- Rounded observation ports: dark bezels, blue panes and inset luminous rims.
+local function window(cx, y, cz, axis)
+  -- Cylinder length is local X; rotate it so the round face points out through the hull.
+  local frame=part("Round porthole rim",Vector3.new(1.2,7,7),Vector3.new(cx,y,cz),C.trim,Enum.Material.Metal,Enum.PartType.Cylinder)
+  local pane=part("Porthole glass",Vector3.new(0.35,6,6),Vector3.new(cx,y,cz),C.glass,Enum.Material.Glass,Enum.PartType.Cylinder,nil,false)
+  if axis=="z" then frame.Orientation=Vector3.new(0,90,0); pane.Orientation=Vector3.new(0,90,0) end
+  pane.Transparency=0.28
+end
+-- Decorative portholes sit inside hull; no openings or unsupported glazing collision gaps.
+for _,v in ipairs({{-16,10,-73,"z"},{16,10,-73,"z"},{-73,10,-14,"x"},{-73,10,14,"x"},{73,10,-14,"x"},{73,10,14,"x"},{-16,10,73,"z"},{16,10,73,"z"}}) do window(v[1],v[2],v[3],v[4]) end
+
+-- Recessed ceiling strips and practical, low-count fixtures.
+for _,r in ipairs(rooms) do
+  local lamp=part("Ceiling light",Vector3.new(4,0.3,1.1),Vector3.new(r.x,19,r.z),C.cyan,Enum.Material.Neon,nil,nil,false)
+  local l=Instance.new("PointLight"); l.Color=C.cyan; l.Brightness=1.7; l.Range=27; l.Parent=lamp
+  sign(r.name,r.x, r.z+(r.name=="REACTOR" and 20 or -20))
+end
+-- Stripe edging and wall-mounted pipe runs add readable industrial scale.
+for _,pos in ipairs({Vector3.new(-23,2,-23),Vector3.new(23,2,-23),Vector3.new(-23,2,23),Vector3.new(23,2,23)}) do
+  part("Control console station",Vector3.new(7,3,2.2),pos,C.panel,Enum.Material.Metal)
