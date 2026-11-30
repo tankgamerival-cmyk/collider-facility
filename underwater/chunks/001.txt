@@ -1,0 +1,114 @@
+--[=[
+Underwater Facility: one-file procedural survival starter
+Place this Script in ServerScriptService and press Play.
+All geometry, materials, lights, prompts and the status screen are created here.
+No external assets or additional scripts are required.
+]=]
+
+local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+
+local ROOT_NAME = "GeneratedUnderwaterFacility"
+local old = Workspace:FindFirstChild(ROOT_NAME)
+if old then old:Destroy() end
+local root = Instance.new("Folder")
+root.Name = ROOT_NAME
+root.Parent = Workspace
+
+local C = {
+  hull = Color3.fromRGB(42, 67, 78), trim = Color3.fromRGB(84, 126, 136),
+  floor = Color3.fromRGB(44, 55, 61), panel = Color3.fromRGB(25, 37, 43),
+  orange = Color3.fromRGB(225, 113, 54), cream = Color3.fromRGB(196, 207, 195),
+  cyan = Color3.fromRGB(66, 201, 215), green = Color3.fromRGB(104, 196, 128),
+  red = Color3.fromRGB(202, 75, 67), glass = Color3.fromRGB(53, 156, 181),
+}
+local function part(name, size, pos, color, material, shape, parent, collide)
+  local p = Instance.new("Part")
+  p.Name, p.Size, p.Position = name, size, pos
+  p.Anchored = true
+  p.Color = color or C.hull
+  p.Material = material or Enum.Material.Metal
+  p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+  p.CanCollide = collide ~= false
+  if shape then p.Shape = shape end
+  p.Parent = parent or root
+  return p
+end
+local function label(parent, text, size, color)
+  local s = Instance.new("SurfaceGui")
+  s.Name, s.Face, s.SizingMode, s.PixelsPerStud = "PanelDisplay", Enum.NormalId.Front, Enum.SurfaceGuiSizingMode.PixelsPerStud, 45
+  s.Parent = parent
+  local t = Instance.new("TextLabel")
+  t.Size, t.BackgroundTransparency, t.TextColor3 = UDim2.fromScale(1,1), 1, color or C.cyan
+  t.Font, t.TextScaled, t.TextWrapped = Enum.Font.GothamBold, true, true
+  t.Text = text
+  t.Parent = s
+  return t
+end
+local function prompt(parent, action, object, callback, hold)
+  local pr = Instance.new("ProximityPrompt")
+  pr.ActionText, pr.ObjectText = action, object
+  pr.HoldDuration, pr.MaxActivationDistance, pr.RequiresLineOfSight = hold or 0.8, 11, false
+  pr.Parent = parent
+  pr.Triggered:Connect(function(player)
+    -- ProximityPrompt events are server-received but still need server-side validation.
+    if not player or not player:IsA("Player") then return end
+    local character = player.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or humanoid.Health <= 0 or not rootPart then return end
+    if not parent:IsA("BasePart") then return end
+    if (rootPart.Position - parent.Position).Magnitude > pr.MaxActivationDistance + 3 then return end
+    callback(player)
+  end)
+  return pr
+end
+local function sign(txt, x, z)
+  local p = part("RoomLabel", Vector3.new(13, 3, 0.35), Vector3.new(x, 17, z), C.panel, Enum.Material.Metal)
+  local gui = Instance.new("SurfaceGui")
+  gui.Face, gui.SizingMode, gui.PixelsPerStud = Enum.NormalId.Front, Enum.SurfaceGuiSizingMode.PixelsPerStud, 35
+  gui.Parent = p
+  local t = Instance.new("TextLabel")
+  t.Size, t.BackgroundTransparency, t.TextColor3 = UDim2.fromScale(1,1), 1, C.cream
+  t.Font, t.TextScaled, t.Text = Enum.Font.GothamBold, true, txt
+  t.Parent = gui
+end
+
+-- Floor plan: 52-stud control hub; four 48-stud rooms touch its sides.
+local LEVEL = 20
+local rooms = {
+  {name="CONTROL CENTER", x=0, z=0, w=52, d=52},
+  {name="REACTOR", x=0, z=-50, w=48, d=48},
+  {name="WORKSHOP", x=-50, z=0, w=48, d=48},
+  {name="LIVING QUARTERS", x=50, z=0, w=48, d=48},
+  {name="SUBMARINE BAY", x=0, z=50, w=48, d=48},
+}
+for _, r in ipairs(rooms) do
+  part(r.name.." floor", Vector3.new(r.w, 1.2, r.d), Vector3.new(r.x,-0.6,r.z), C.floor, Enum.Material.DiamondPlate)
+  part(r.name.." roof", Vector3.new(r.w, 1, r.d), Vector3.new(r.x,LEVEL+0.5,r.z), C.hull, Enum.Material.Metal)
+end
+local WALL_H, WALL_T, DOOR_W, DOOR_H = LEVEL, 1.4, 12, 13
+local function wallSeg(name, x, z, sx, sz, y, sy, color)
+  return part(name, Vector3.new(sx,sy,sz), Vector3.new(x,y,z), color or C.hull, Enum.Material.Metal)
+end
+-- The hub's four walls each have an actual doorway; lintels retain hull strength.
+local function hubSide(side, cx, cz, span)
+  local alongX = (side=="N" or side=="S")
+  local z = cz + (side=="N" and -span/2 or side=="S" and span/2 or 0)
+  local x = cx + (side=="W" and -span/2 or side=="E" and span/2 or 0)
+  if alongX then
+    local remaining=(span-DOOR_W)/2
+    wallSeg("Hub wall",cx-span/2+remaining/2,z,remaining,WALL_T,WALL_H/2,WALL_H)
+    wallSeg("Hub wall",cx+span/2-remaining/2,z,remaining,WALL_T,WALL_H/2,WALL_H)
+    wallSeg("Door lintel",cx,z,DOOR_W,WALL_T,DOOR_H+(WALL_H-DOOR_H)/2,WALL_H-DOOR_H)
+  else
+    local remaining=(span-DOOR_W)/2
+    wallSeg("Hub wall",x,cz-span/2+remaining/2,WALL_T,remaining,WALL_H/2,WALL_H)
+    wallSeg("Hub wall",x,cz+span/2-remaining/2,WALL_T,remaining,WALL_H/2,WALL_H)
+    wallSeg("Door lintel",x,cz,WALL_T,DOOR_W,DOOR_H+(WALL_H-DOOR_H)/2,WALL_H-DOOR_H)
+  end
+end
+hubSide("N",0,0,52); hubSide("S",0,0,52); hubSide("W",0,0,52); hubSide("E",0,0,52)
+-- Panoramic observation windows have collidable glass set into the outer hull.
+local function observationWindow(axis, cx, cz, outward)
