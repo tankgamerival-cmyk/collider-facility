@@ -39,4 +39,5 @@ for source in files:
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
-    print(f"Decoded {source.relative_to(ROOT)} -> {destination.relative_to(ROOT)} ({len(data)} bytes)")
+    source.unlink()
+    print(f"Decoded {relative} -> {destination.relative_to(ROOT)} ({len(data)} bytes)")

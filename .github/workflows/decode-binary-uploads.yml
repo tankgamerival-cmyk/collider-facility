@@ -20,10 +20,10 @@ jobs:
           python-version: "3.x"
       - name: Decode files into assets
         run: python .github/scripts/decode_binary_uploads.py
-      - name: Commit decoded assets
+      - name: Commit decoded assets and remove encoded sources
         run: |
-          git add -- assets/
-          if git diff --cached --quiet -- assets; then
+          git add -- assets/ .binary-uploads/
+          if git diff --cached --quiet -- assets/ .binary-uploads/; then
             echo "No decoded asset changes."
             exit 0
           fi
