@@ -35,7 +35,7 @@ jobs:
             source="$RUNNER_TEMP/smoke.rbxmx"
             printf '%s\n' '<?xml version="1.0" encoding="utf-8"?><roblox version="4"><Item class="Model" referent="RBX0"><Properties><string name="Name">Smoke test</string></Properties><Item class="Part" referent="RBX1"><Properties><string name="Name">TestPart</string><bool name="Anchored">true</bool><Vector3 name="Size"><X>2</X><Y>2</Y><Z>2</Z></Vector3></Properties></Item></Item></roblox>' > "$source"
           else
-            if [[ "$GENERATE_MODEL" == true ]]; then python underwater_facility/build_native_roblox.py; fi
+            if [[ "$GENERATE_MODEL" == true ]]; then python -m pip install --disable-pip-version-check numpy matplotlib; python underwater_facility/build_native_roblox.py; fi
             source="$SOURCE_PATH"
             [[ -n "$source" && -f "$source" ]] || { echo "RBXMX source not found: $source" >&2; exit 1; }
           fi
