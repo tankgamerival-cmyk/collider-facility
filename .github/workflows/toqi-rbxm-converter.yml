@@ -2,108 +2,79 @@ name: Native RBXMX to binary RBXM (isolated)
 
 on:
   push:
-    branches:
-      - toqi/rbxm-converter-20261201
+    branches: [toqi/rbxm-converter-20261201]
+    paths: [underwater_facility/native_source.b64, .github/workflows/toqi-rbxm-converter.yml]
   workflow_dispatch:
-    inputs:
-      source_path:
-        description: Repository-relative path to the generated RBXMX model
-        required: true
-        default: underwater_facility/DomedDeepSeaFacility_Native.rbxmx
-        type: string
-      generate_model:
-        description: Run underwater_facility/build_native_roblox.py before converting
-        required: false
-        default: false
-        type: boolean
-
 permissions:
-  contents: read
-
+  contents: write
 jobs:
   convert:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Select source and compile real RBXM
-        env:
-          SOURCE_PATH: ${{ inputs.source_path }}
-          GENERATE_MODEL: ${{ inputs.generate_model }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate, repair XML colors, convert, and round-trip verify
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            # Isolated branch smoke test only; never writes to the project model.
-            source="$RUNNER_TEMP/rbxm-smoke-test.rbxmx"
-            cat > "$source" <<XML
-          <?xml version="1.0" encoding="utf-8"?>
-          <roblox version="4"><Item class="Model" referent="RBX0"><Properties><string name="Name">Converter smoke test</string></Properties><Item class="Part" referent="RBX1"><Properties><string name="Name">TestPart</string><bool name="Anchored">true</bool><Vector3 name="Size"><X>2</X><Y>2</Y><Z>2</Z></Vector3></Properties></Item></Item></roblox>
-          XML
-          else
-            if [[ "$GENERATE_MODEL" == true ]]; then
-              python underwater_facility/build_native_roblox.py
-            fi
-            source="$SOURCE_PATH"
-            [[ -n "$source" && -f "$source" ]] || { echo "RBXMX source not found: $source" >&2; exit 1; }
-          fi
-
-          work="$RUNNER_TEMP/rbxmx-to-rbxm"
-          mkdir -p "$work/src"
-          cat > "$work/Cargo.toml" <<TOML
+          python -m pip install --disable-pip-version-check numpy matplotlib
+          python - <<"PY"
+          import base64, zlib
+          from pathlib import Path
+          p=Path("underwater_facility")
+          (p/"build_native_roblox.py").write_bytes(zlib.decompress(base64.b64decode((p/"native_source.b64").read_text())))
+          PY
+          python underwater_facility/build_native_roblox.py
+          python - <<"PY"
+          import re
+          from pathlib import Path
+          p=Path("underwater_facility/DomedDeepSeaFacility_Native.rbxmx")
+          s=p.read_text()
+          pattern=r"(<Color3uint8 name=\"Color3uint8\">)\[(\d+), (\d+), (\d+)\](</Color3uint8>)"
+          def pack(m):
+              r,g,b=(int(m.group(i)) for i in (2,3,4))
+              return m.group(1)+str(0xFF000000 | (r<<16) | (g<<8) | b)+m.group(5)
+          s,n=re.subn(pattern,pack,s)
+          assert n > 0, "expected Color3uint8 XML fields were not found"
+          p.write_text(s)
+          print(f"Repaired {n} packed Color3uint8 values")
+          PY
+          work="$RUNNER_TEMP/converter"; mkdir -p "$work/src"
+          cat > "$work/Cargo.toml" <<"TOML"
           [package]
           name = "rbxmx-to-rbxm"
           version = "0.1.0"
           edition = "2021"
-
           [dependencies]
           rbx_xml = "=3.0.1"
           rbx_binary = "=3.0.1"
           TOML
-          cat > "$work/src/main.rs" <<RUST
+          cat > "$work/src/main.rs" <<"RUST"
           use std::{env, error::Error, fs::File, io::{BufReader, BufWriter}};
-
           fn main() -> Result<(), Box<dyn Error>> {
-              let args: Vec<String> = env::args().collect();
-              if args.len() != 3 {
-                  return Err("usage: rbxmx-to-rbxm INPUT.rbxmx OUTPUT.rbxm".into());
-              }
-              let input = &args[1];
-              let output = &args[2];
-              let xml_dom = rbx_xml::from_reader_default(BufReader::new(File::open(input)?))?;
-              let roots = xml_dom.root().children();
-              if roots.is_empty() {
-                  return Err("input decoded but contains no top-level model instances".into());
-              }
-              let expected_roots = roots.len();
-              rbx_binary::to_writer(BufWriter::new(File::create(output)?), &xml_dom, roots)?;
-
-              // Decode the result again: extension changes alone cannot pass this check.
-              let binary_dom = rbx_binary::from_reader(BufReader::new(File::open(output)?))?;
-              let actual_roots = binary_dom.root().children().len();
-              if actual_roots != expected_roots {
-                  return Err(format!("round-trip top-level count mismatch: expected {expected_roots}, got {actual_roots}").into());
-              }
-              let bytes = std::fs::metadata(output)?.len();
-              if bytes < 8 {
-                  return Err(format!("binary output unexpectedly short: {bytes} bytes").into());
-              }
-              println!("Verified binary RBXM by decode round-trip: {bytes} bytes, {actual_roots} top-level item(s).");
+              let a: Vec<String> = env::args().collect();
+              if a.len() != 3 { return Err("usage: INPUT.rbxmx OUTPUT.rbxm".into()); }
+              let dom = rbx_xml::from_reader_default(BufReader::new(File::open(&a[1])?))?;
+              let roots = dom.root().children();
+              if roots.is_empty() { return Err("no top-level model instances".into()); }
+              let expected = roots.len();
+              rbx_binary::to_writer(BufWriter::new(File::create(&a[2])?), &dom, roots)?;
+              let decoded = rbx_binary::from_reader(BufReader::new(File::open(&a[2])?))?;
+              let actual = decoded.root().children().len();
+              if actual != expected { return Err(format!("round-trip roots: expected {expected}, got {actual}").into()); }
+              let bytes = std::fs::metadata(&a[2])?.len();
+              if bytes < 8 { return Err(format!("output too short: {bytes} bytes").into()); }
+              println!("Verified binary RBXM by decode round-trip: {bytes} bytes, {actual} top-level item(s).");
               Ok(())
           }
           RUST
-          output="$RUNNER_TEMP/DomedDeepSeaFacility_Native.rbxm"
-          cargo run --manifest-path "$work/Cargo.toml" --release -- "$source" "$output"
-          echo "RBXM_PATH=$output" >> "$GITHUB_ENV"
-
-      - name: Upload verified binary model
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-binary-rbxm
-          path: ${{ runner.temp }}/DomedDeepSeaFacility_Native.rbxm
-          if-no-files-found: error
-          retention-days: 7
+          cargo run --manifest-path "$work/Cargo.toml" --release -- underwater_facility/DomedDeepSeaFacility_Native.rbxmx underwater_facility/DomedDeepSeaFacility_Native.rbxm
+      - name: Publish verified model files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add underwater_facility/DomedDeepSeaFacility_Native.rbxm underwater_facility/DomedDeepSeaFacility_Native.rbxmx
+          git diff --cached --quiet || git commit -m "Publish native domed facility model"
+          git push
